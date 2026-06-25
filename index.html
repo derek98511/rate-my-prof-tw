@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>評教授 - 台灣大學教授評價平台</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', sans-serif; background: #F0F4F8; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script>
+const SUPABASE_URL = "https://xrlfhvkhitxxlguvlhir.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhybGZodmtoaXR4eGxndXZsaGlyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI0MDkwMzMsImV4cCI6MjA5Nzk4NTAzM30.HoJMEnIsNPNZ4sV9cG6Ur7FhqkLWAU10U-_uldtVY5g";
+
+let _authToken = null;
+let _authUser = null;
+let _authListeners = [];
+
+function getHeaders(extra) {
+  const h = {
+    "apikey": SUPABASE_ANON_KEY,
+    "Authorization": "Bearer " + (_authToken || SUPABASE_ANON_KEY),
+    "Content-Type": "application/json",
+    "Prefer": "return=representation",
+  };
+  return Object.assign(h, extra || {});
+}
+
+const db = {
+  async select(table, cols, filters, orderCol, orderAsc) {
+    let url = SUPABASE_URL + "/rest/v1/" + table + "?select=" + (cols || "*");
+    if (filters) filters.forEach(function(f) { url += "&" + f; });
+    if (orderCol) url += "&order=" + orderCol + "." + (orderAsc ? "asc" : "desc");
+    try {
+      const r = await fetch(url, { headers: getHeaders() });
+      const data = await r.json();
+      if (!r.ok) return { data: null, error: data };
+      return { data: data, error: null };
+    } catch(e) { return { data: null, error: { message: e.message } }; }
+  },
+  async insert(table, body) {
+    try {
+      const r = await fetch(SUPABASE_URL + "/rest/v1/" + table, {
+        method: "POST", headers: getHeaders(), body: JSON.stringify(body)
+      });
+      const data = await r.json();
+      if (!r.ok) return { data: null, error: data };
+      return { data: Array.isArray(data) ? data[0] : data, error: null };
+    } catch(e) { return { data: null, error: { message: e.message } }; }
+  },
+};
+
+const auth = {
+  async signUp(email, password) {
+    try {
+      const r = await fetch(SUPABASE_URL + "/auth/v1/signup", {
+        method: "POST",
+        headers: { "apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email, password: password })
+      });
+      const data = await r.json();
+      if (!r.ok) return { error: data };
+      return { data: data, error: null };
+    } catch(e) { return { error: { message: e.message } }; }
+  },
+  async signIn(email, password) {
+    try {
+      const r = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=password", {
+        method: "POST",
+        headers: { "apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email, password: password })
+      });
+      const data = await r.json();
+      if (!r.ok) return { error: { message: "信箱或密碼錯誤" } };
+      _authToken = data.access_token;
+      _authUser = data.user;
+      _authListeners.forEach(function(fn) { fn("SIGNED_IN", _authUser); });
+      return { data: data, error: null };
+    } catch(e) { return { error: { message: e.message } }; }
+  },
+  async signOut() {
+    _authToken = null; _authUser = null;
+    _authListeners.forEach(function(fn) { fn("SIGNED_OUT", null); });
+  },
+  getUser() { return _authUser; },
+  onAuthStateChange(fn) { _authListeners.push(fn); return function() { _authListeners = _authListeners.filter(function(f) { return f !== fn; }); }; }
+};
+
+const TW_UNIVERSITIES = ["國立臺灣大學","國立清華大學","國立陽明交通大學","國立成功大學","國立政治大學","國立中央大學","國立中山大學","國立中興大學","國立臺灣師範大學","國立臺灣科技大學","國立臺灣海洋大學","國立暨南國際大學","國立嘉義大學","國立屏東大學","國立東華大學","國立宜蘭大學","國立虎尾科技大學","國立勤益科技大學","國立高雄科技大學","國立雲林科技大學","國立臺北科技大學","國立臺中科技大學","國立臺南大學","國立澎湖科技大學","國立金門大學","國立臺東大學","國立聯合大學","國立彰化師範大學","國立高雄師範大學","國立臺灣藝術大學","國立臺北藝術大學","國立臺南藝術大學","國立體育大學","國立臺灣體育運動大學","國立空中大學","臺北市立大學","臺中市立大學","輔仁大學","東吳大學","淡江大學","逢甲大學","中原大學","東海大學","靜宜大學","文化大學","世新大學","銘傳大學","實踐大學","真理大學","玄奘大學","亞洲大學","大葉大學","朝陽科技大學","南華大學","佛光大學","慈濟大學","長庚大學","元智大學","明志科技大學","華梵大學","德明財經科技大學","致理科技大學","輔英科技大學","正修科技大學","南臺科技大學","崑山科技大學","遠東科技大學","嘉南藥理大學","樹德科技大學","義守大學","高雄醫學大學","中國醫藥大學","臺北醫學大學","中山醫學大學","弘光科技大學","中臺科技大學","明道大學","建國科技大學","健行科技大學","萬能科技大學","龍華科技大學","聖約翰科技大學","景文科技大學","臺北城市科技大學","開南大學","東方設計大學","吳鳳科技大學","美和科技大學","大仁科技大學","環球科技大學","育達科技大學","長榮大學","臺南應用科技大學","蘭陽技術學院","馬偕醫學院"].sort();
+const TAGS = ["給分甜","上課有趣","講解清楚","有互動","業界經驗豐富","態度親切","考試很難","作業多","愛點名","照本宣科","進度很快","一定要買課本"];
+
+function avg(arr) { return arr.length ? arr.reduce(function(a,b){return a+b},0)/arr.length : 0; }
+function rc(r) { return r>=4?"#14B87C":r>=3?"#F59E0B":"#EF4444"; }
+function dc(d) { return d<=2?"#14B87C":d<=3.5?"#F59E0B":"#EF4444"; }
+
+const { useState, useEffect, useMemo } = React;
+const e = React.createElement;
+
+function Spinner() {
+  return e("div",{style:{display:"flex",justifyContent:"center",padding:"48px 0"}},
+    e("div",{style:{width:32,height:32,border:"4px solid #3B82F6",borderTopColor:"transparent",borderRadius:"50%",animation:"spin .8s linear infinite"}})
+  );
+}
+
+function AuthModal({onClose, onSuccess}) {
+  const [mode,setMode] = useState("login");
+  const [email,setEmail] = useState("");
+  const [pw,setPw] = useState("");
+  const [err,setErr] = useState("");
+  const [loading,setLoading] = useState(false);
+  const [done,setDone] = useState(false);
+
+  async function go() {
+    setErr(""); setLoading(true);
+    if (mode==="register") {
+      const res = await auth.signUp(email, pw);
+      if (res.error) { setErr(res.error.message||"註冊失敗"); setLoading(false); return; }
+      setDone(true);
+    } else {
+      const res = await auth.signIn(email, pw);
+      if (res.error) { setErr(res.error.message||"登入失敗"); setLoading(false); return; }
+      onSuccess();
+    }
+    setLoading(false);
+  }
+
+  const overlay = {position:"fixed",inset:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"center",padding:16,background:"rgba(0,0,0,.5)"};
+  const modal = {background:"#fff",borderRadius:20,width:"100%",maxWidth:400,padding:24,boxShadow:"0 20px 60px rgba(0,0,0,.25)"};
+  const inp = {width:"100%",border:"1.5px solid #E5E7EB",borderRadius:10,padding:"9px 12px",fontSize:14,outline:"none",fontFamily:"inherit",marginTop:4};
+
+  if (done) return e("div",{style:overlay},e("div",{style:modal},
+    e("div",{style:{textAlign:"center",padding:"12px 0"}},
+      e("div",{style:{fontSize:44,marginBottom:12}},"📧"),
+      e("b",null,"確認信已寄出！"),
+      e("p",{style:{fontSize:13,color:"#6B7280",marginTop:6}},"請到 "+email+" 點擊連結後再登入"),
+      e("button",{onClick:()=>setMode("login"),style:{marginTop:14,color:"#2563EB",background:"none",border:"none",cursor:"pointer",fontWeight:700}},"返回登入")
+    )
+  ));
+
+  return e("div",{style:overlay},e("div",{style:modal},
+    e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}},
+      e("b",{style:{fontSize:18}},mode==="login"?"登入":"建立帳號"),
+      e("button",{onClick:onClose,style:{fontSize:22,background:"none",border:"none",cursor:"pointer",color:"#9CA3AF"}},"×")
+    ),
+    e("div",{style:{display:"flex",flexDirection:"column",gap:14}},
+      e("div",null,e("label",{style:{fontSize:13,fontWeight:700}},"電子信箱"),e("input",{type:"email",style:inp,placeholder:"your@email.com",value:email,onChange:ev=>setEmail(ev.target.value),onKeyDown:ev=>ev.key==="Enter"&&go()})),
+      e("div",null,e("label",{style:{fontSize:13,fontWeight:700}},"密碼"+(mode==="register"?" (至少6字元)":"")),e("input",{type:"password",style:inp,value:pw,onChange:ev=>setPw(ev.target.value),onKeyDown:ev=>ev.key==="Enter"&&go()})),
+      err&&e("p",{style:{color:"#EF4444",fontSize:13}},err),
+      e("button",{onClick:go,disabled:loading,style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:12,padding:"12px",fontSize:14,fontWeight:700,cursor:"pointer",opacity:loading?.6:1}},loading?"處理中…":mode==="login"?"登入":"建立帳號"),
+      e("p",{style:{textAlign:"center",fontSize:12,color:"#6B7280"}},
+        mode==="login"?"還沒有帳號？ ":"已有帳號？ ",
+        e("button",{onClick:()=>{setMode(m=>m==="login"?"register":"login");setErr("");},style:{color:"#2563EB",fontWeight:700,background:"none",border:"none",cursor:"pointer"}},mode==="login"?"立即註冊":"登入")
+      )
+    )
+  ));
+}
+
+function AddProfModal({onClose,onAdd}) {
+  const [name,setName] = useState("");
+  const [school,setSchool] = useState("");
+  const [q,setQ] = useState("");
+  const [dept,setDept] = useState("");
+  const [err,setErr] = useState("");
+  const [loading,setLoading] = useState(false);
+  const list = TW_UNIVERSITIES.filter(s=>s.includes(q)).slice(0,8);
+  const inp = {width:"100%",border:"1.5px solid #E5E7EB",borderRadius:10,padding:"9px 12px",fontSize:14,outline:"none",fontFamily:"inherit",marginTop:4};
+
+  async function go() {
+    if(!name.trim()) return setErr("請輸入教授姓名");
+    if(!school) return setErr("請選擇學校");
+    if(!dept.trim()) return setErr("請輸入系所");
+    setLoading(true);
+    const {data,error} = await db.insert("professors",{name:name.trim(),school,dept:dept.trim()});
+    if(error){setErr(JSON.stringify(error));setLoading(false);return;}
+    onAdd(data);
+  }
+
+  return e("div",{style:{position:"fixed",inset:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"center",padding:16,background:"rgba(0,0,0,.5)"}},
+    e("div",{style:{background:"#fff",borderRadius:20,width:"100%",maxWidth:420,padding:24,boxShadow:"0 20px 60px rgba(0,0,0,.25)"}},
+      e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}},
+        e("b",{style:{fontSize:18}},"新增教授"),
+        e("button",{onClick:onClose,style:{fontSize:22,background:"none",border:"none",cursor:"pointer",color:"#9CA3AF"}},"×")
+      ),
+      e("div",{style:{display:"flex",flexDirection:"column",gap:14}},
+        e("div",null,e("label",{style:{fontSize:13,fontWeight:700}},"教授姓名 *"),e("input",{style:inp,placeholder:"例：陳建宏",value:name,onChange:ev=>setName(ev.target.value)})),
+        e("div",{style:{position:"relative"}},
+          e("label",{style:{fontSize:13,fontWeight:700}},"學校 *"),
+          e("input",{style:inp,placeholder:"搜尋學校…",value:q,onChange:ev=>{setQ(ev.target.value);setSchool("");}}),
+          q&&!school&&list.length>0&&e("ul",{style:{position:"absolute",zIndex:10,top:"100%",width:"100%",background:"#fff",border:"1.5px solid #E5E7EB",borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,.12)",maxHeight:180,overflowY:"auto",listStyle:"none",padding:4,marginTop:2}},
+            list.map(s=>e("li",{key:s,onClick:()=>{setSchool(s);setQ(s);},style:{padding:"8px 12px",borderRadius:8,cursor:"pointer",fontSize:13}},s))
+          )
+        ),
+        e("div",null,e("label",{style:{fontSize:13,fontWeight:700}},"系所 *"),e("input",{style:inp,placeholder:"例：資訊工程學系",value:dept,onChange:ev=>setDept(ev.target.value)})),
+        err&&e("p",{style:{color:"#EF4444",fontSize:13}},err),
+        e("button",{onClick:go,disabled:loading,style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:12,padding:"12px",fontSize:14,fontWeight:700,cursor:"pointer",opacity:loading?.6:1}},loading?"新增中…":"新增教授")
+      )
+    )
+  );
+}
+
+function AddReviewModal({prof,onClose,onSubmit}) {
+  const [course,setCourse] = useState("");
+  const [rating,setRating] = useState(0);
+  const [hovR,setHovR] = useState(0);
+  const [diff,setDiff] = useState(3);
+  const [again,setAgain] = useState(null);
+  const [att,setAtt] = useState(null);
+  const [tags,setTags] = useState([]);
+  const [comment,setComment] = useState("");
+  const [err,setErr] = useState("");
+  const [loading,setLoading] = useState(false);
+  const tog = t => setTags(p=>p.includes(t)?p.filter(x=>x!==t):[...p,t]);
+  const inp = {width:"100%",border:"1.5px solid #E5E7EB",borderRadius:10,padding:"9px 12px",fontSize:14,outline:"none",fontFamily:"inherit"};
+  const diffLabels = ["","非常輕鬆","輕鬆","普通","偏難","非常難"];
+
+  async function go() {
+    if(!course.trim()) return setErr("請填寫課程名稱");
+    if(!rating) return setErr("請給整體評分");
+    if(again===null) return setErr("請選擇是否願意再修");
+    if(att===null) return setErr("請選擇是否有點名");
+    if(comment.trim().length<10) return setErr("評語至少需要 10 個字");
+    setLoading(true);
+    const user = auth.getUser();
+    const {data,error} = await db.insert("reviews",{
+      professor_id:prof.id, user_id:user?.id, course:course.trim(),
+      rating, difficulty:diff, would_take_again:again, attendance:att, tags, comment:comment.trim()
+    });
+    if(error){setErr(JSON.stringify(error));setLoading(false);return;}
+    onSubmit(data);
+  }
+
+  function YesNo(trueLabel,falseLabel,trueColor,falseColor,current,setter) {
+    return e("div",{style:{display:"flex",gap:10}},
+      [[true,trueLabel,trueColor],[false,falseLabel,falseColor]].map(function(v){
+        return e("button",{key:v[1],onClick:()=>setter(v[0]),style:{padding:"8px 20px",borderRadius:10,fontSize:13,fontWeight:700,cursor:"pointer",border:"2px solid "+(current===v[0]?v[2]:"#E5E7EB"),background:current===v[0]?v[2]:"#F8FAFC",color:current===v[0]?"#fff":"#555"}},v[1]);
+      })
+    );
+  }
+
+  return e("div",{style:{position:"fixed",inset:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"center",padding:16,background:"rgba(0,0,0,.5)"}},
+    e("div",{style:{background:"#fff",borderRadius:20,width:"100%",maxWidth:520,maxHeight:"92vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,.25)"}},
+      e("div",{style:{position:"sticky",top:0,background:"#fff",padding:"18px 24px 12px",borderBottom:"1px solid #F1F5F9",display:"flex",justifyContent:"space-between",borderRadius:"20px 20px 0 0"}},
+        e("div",null,e("b",{style:{fontSize:17}},"評價 "+prof.name),e("p",{style:{fontSize:12,color:"#6B7280",marginTop:2}},prof.school+" · "+prof.dept)),
+        e("button",{onClick:onClose,style:{fontSize:22,background:"none",border:"none",cursor:"pointer",color:"#9CA3AF",marginLeft:8}},"×")
+      ),
+      e("div",{style:{padding:"20px 24px",display:"flex",flexDirection:"column",gap:20}},
+        e("div",null,e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:6}},"課程名稱 *"),e("input",{style:inp,placeholder:"例：資料結構、線性代數…",value:course,onChange:ev=>setCourse(ev.target.value)})),
+        e("div",null,
+          e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:8}},"整體評分 *"),
+          e("span",{style:{fontSize:30,cursor:"pointer",userSelect:"none"}},
+            [1,2,3,4,5].map(i=>e("span",{key:i,style:{color:i<=(hovR||rating)?"#F59E0B":"#D1D5DB"},onMouseEnter:()=>setHovR(i),onMouseLeave:()=>setHovR(0),onClick:()=>setRating(i)},"★"))
+          ),
+          e("p",{style:{fontSize:12,color:"#9CA3AF",marginTop:4}},["","非常差","差","普通","好","非常好"][rating]||"點擊選擇")
+        ),
+        e("div",null,
+          e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:8}},"課程難度：",e("span",{style:{fontWeight:400,color:"#6B7280"}},diffLabels[diff])),
+          e("div",{style:{display:"flex",alignItems:"center",gap:10}},
+            e("span",{style:{fontSize:12,color:"#9CA3AF"}},"輕鬆"),
+            e("input",{type:"range",min:1,max:5,value:diff,onChange:ev=>setDiff(+ev.target.value),style:{flex:1,accentColor:"#2563EB"}}),
+            e("span",{style:{fontSize:12,color:"#9CA3AF"}},"很難"),
+            e("b",{style:{color:"#2563EB",minWidth:16,textAlign:"center"}},diff)
+          )
+        ),
+        e("div",null,e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:8}},"會再修這位教授的課嗎？ *"),YesNo("會","不會","#14B87C","#EF4444",again,setAgain)),
+        e("div",null,e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:8}},"有強制點名嗎？ *"),YesNo("有","沒有","#EF4444","#14B87C",att,setAtt)),
+        e("div",null,
+          e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:8}},"標籤（可複選）"),
+          e("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},
+            TAGS.map(t=>e("button",{key:t,onClick:()=>tog(t),style:{padding:"4px 12px",borderRadius:999,fontSize:12,fontWeight:700,cursor:"pointer",border:"1.5px solid "+(tags.includes(t)?"#2563EB":"#D1D5DB"),background:tags.includes(t)?"#2563EB":"#F8FAFC",color:tags.includes(t)?"#fff":"#555"}},t))
+          )
+        ),
+        e("div",null,
+          e("label",{style:{display:"block",fontSize:13,fontWeight:700,marginBottom:6}},"評語 *（至少 10 字）"),
+          e("textarea",{rows:5,style:{...inp,resize:"vertical"},placeholder:"分享你的上課體驗，幫助其他同學！",value:comment,onChange:ev=>setComment(ev.target.value)}),
+          e("p",{style:{fontSize:12,color:"#9CA3AF",textAlign:"right",marginTop:4}},comment.length+" 字")
+        ),
+        err&&e("p",{style:{color:"#EF4444",fontSize:13,fontWeight:600}},err),
+        e("button",{onClick:go,disabled:loading,style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:12,padding:"13px",fontSize:14,fontWeight:700,cursor:"pointer",opacity:loading?.6:1}},loading?"送出中…":"送出評價")
+      )
+    )
+  );
+}
+
+function ReviewCard({r}) {
+  return e("div",{style:{background:"#fff",borderRadius:16,border:"1px solid #E5E7EB",overflow:"hidden"}},
+    e("div",{style:{display:"flex"}},
+      e("div",{style:{minWidth:76,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"14px 16px",background:rc(r.rating)}},
+        e("span",{style:{fontSize:26,fontWeight:900,color:"#fff",lineHeight:1}},r.rating+".0"),
+        e("span",{style:{fontSize:11,color:"rgba(255,255,255,.8)",marginTop:3}},"整體")
+      ),
+      e("div",{style:{flex:1,padding:"12px 14px",borderLeft:"1px solid #F1F5F9"}},
+        e("div",{style:{display:"flex",flexWrap:"wrap",alignItems:"center",gap:"3px 10px",marginBottom:5}},
+          e("b",{style:{fontSize:14,color:"#111"}},"📚 "+r.course),
+          e("span",{style:{fontSize:11,color:"#9CA3AF"}},new Date(r.created_at).toLocaleDateString("zh-TW"))
+        ),
+        e("div",{style:{display:"flex",flexWrap:"wrap",gap:"2px 14px",fontSize:12,color:"#6B7280"}},
+          e("span",null,"難度 ",e("b",{style:{color:dc(r.difficulty)}},r.difficulty+"/5")),
+          e("span",null,"再修 ",e("b",{style:{color:r.would_take_again?"#14B87C":"#EF4444"}},r.would_take_again?"會":"不會")),
+          e("span",null,"點名 ",e("b",{style:{color:r.attendance?"#EF4444":"#14B87C"}},r.attendance?"有":"無"))
+        )
+      )
+    ),
+    e("div",{style:{padding:"13px 18px",borderTop:"1px solid #F1F5F9"}},
+      r.tags&&r.tags.length>0&&e("div",{style:{display:"flex",flexWrap:"wrap",gap:5,marginBottom:9}},
+        r.tags.map(t=>e("span",{key:t,style:{padding:"2px 10px",borderRadius:999,fontSize:11,fontWeight:700,background:"#EFF6FF",color:"#2563EB"}},t))
+      ),
+      e("p",{style:{fontSize:14,color:"#374151",lineHeight:1.65}},r.comment)
+    )
+  );
+}
+
+function ProfPage({prof,reviews,loading2,onBack,onWrite}) {
+  const n=reviews.length;
+  const avgR=avg(reviews.map(r=>r.rating));
+  const avgD=avg(reviews.map(r=>r.difficulty));
+  const wouldPct=n?Math.round(reviews.filter(r=>r.would_take_again).length/n*100):null;
+  const attPct=n?Math.round(reviews.filter(r=>r.attendance).length/n*100):0;
+  const tc={};reviews.forEach(r=>(r.tags||[]).forEach(t=>{tc[t]=(tc[t]||0)+1;}));
+  const topTags=Object.entries(tc).sort((a,b)=>b[1]-a[1]).slice(0,6);
+  const courses=[...new Set(reviews.map(r=>r.course))].slice(0,5);
+
+  function Circ(val,label,color) {
+    return e("div",{style:{display:"flex",flexDirection:"column",alignItems:"center",gap:5}},
+      e("div",{style:{width:60,height:60,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,fontSize:15,color:"#fff",background:color||"#94A3B8",boxShadow:"0 2px 8px rgba(0,0,0,.15)"}},val||"—"),
+      e("span",{style:{fontSize:11,color:"#6B7280",textAlign:"center",whiteSpace:"pre-line"}},label)
+    );
+  }
+
+  return e("div",null,
+    e("button",{onClick:onBack,style:{background:"none",border:"none",color:"#2563EB",fontWeight:700,fontSize:13,cursor:"pointer",padding:"0 0 16px",display:"block"}},"← 返回"),
+    e("div",{style:{background:"#fff",borderRadius:16,border:"1px solid #E5E7EB",padding:22,marginBottom:16}},
+      e("div",{style:{display:"flex",flexWrap:"wrap",gap:20,marginBottom:18}},
+        e("div",{style:{display:"flex",gap:14,flexWrap:"wrap"}},
+          Circ(n?avgR.toFixed(1):null,"整體評分",n?rc(avgR):null),
+          Circ(n?avgD.toFixed(1):null,"課程難度",n?dc(avgD):null),
+          Circ(wouldPct!=null?wouldPct+"%":null,"願意\n再修",wouldPct!=null?(wouldPct>=60?"#14B87C":"#EF4444"):null)
+        ),
+        e("div",{style:{flex:1,minWidth:180}},
+          e("h1",{style:{fontSize:22,fontWeight:900,color:"#111"}},prof.name),
+          e("p",{style:{fontSize:13,color:"#6B7280",marginTop:3}},prof.dept),
+          e("p",{style:{fontSize:13,color:"#2563EB",fontWeight:700,marginTop:2}},prof.school),
+          e("div",{style:{display:"flex",flexWrap:"wrap",gap:5,marginTop:10}},
+            e("span",{style:{padding:"3px 10px",borderRadius:999,fontSize:11,background:"#F1F5F9",color:"#6B7280"}},n+" 則評價"),
+            n>0&&e("span",{style:{padding:"3px 10px",borderRadius:999,fontSize:11,background:"#F1F5F9",color:"#6B7280"}},"點名率 "+attPct+"%"),
+            courses.map(c=>e("span",{key:c,style:{padding:"3px 10px",borderRadius:999,fontSize:11,background:"#EFF6FF",color:"#2563EB"}},c))
+          ),
+          topTags.length>0&&e("div",{style:{display:"flex",flexWrap:"wrap",gap:5,marginTop:8}},
+            topTags.map(function(tc2){return e("span",{key:tc2[0],style:{padding:"3px 10px",borderRadius:999,fontSize:11,fontWeight:700,border:"1.5px solid #BFDBFE",color:"#1D4ED8",background:"#EFF6FF"}},tc2[0]," ",e("span",{style:{opacity:.5,fontWeight:400}},"×"+tc2[1]));})
+          )
+        )
+      ),
+      e("button",{onClick:onWrite,style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:12,padding:"10px 22px",fontSize:13,fontWeight:700,cursor:"pointer"}},"✏️ 寫評價")
+    ),
+    loading2?Spinner():n===0?
+      e("div",{style:{textAlign:"center",padding:"52px 0",color:"#9CA3AF"}},e("div",{style:{fontSize:44,marginBottom:10}},"📝"),e("b",{style:{color:"#4B5563"}},"還沒有評價"),e("p",{style:{fontSize:13,marginTop:4}},"成為第一個評價的人！")):
+      e("div",{style:{display:"flex",flexDirection:"column",gap:12}},
+        [...reviews].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).map(r=>e(ReviewCard,{key:r.id,r}))
+      )
+  );
+}
+
+function ProfCard({prof,onClick}) {
+  const rv=prof.reviews||[];
+  const n=rv.length;
+  const avgR=avg(rv.map(r=>r.rating));
+  const avgD=avg(rv.map(r=>r.difficulty));
+  const wouldPct=n?Math.round(rv.filter(r=>r.would_take_again).length/n*100):null;
+  const courses=[...new Set(rv.map(r=>r.course))].slice(0,3);
+  return e("div",{onClick:()=>onClick(prof),style:{background:"#fff",borderRadius:16,border:"1px solid #E5E7EB",padding:18,cursor:"pointer",display:"flex",gap:14,alignItems:"flex-start",boxShadow:"0 1px 4px rgba(0,0,0,.05)"}},
+    e("div",{style:{width:52,height:52,borderRadius:12,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,fontSize:17,color:"#fff",background:n?rc(avgR):"#94A3B8"}},n?avgR.toFixed(1):"新"),
+    e("div",{style:{flex:1,minWidth:0}},
+      e("div",{style:{display:"flex",flexWrap:"wrap",alignItems:"baseline",gap:"2px 8px"}},e("b",{style:{fontSize:16,color:"#111"}},prof.name),e("span",{style:{fontSize:11,color:"#9CA3AF"}},n+" 則評價")),
+      e("p",{style:{fontSize:12,color:"#6B7280",marginTop:2}},prof.dept+" · ",e("span",{style:{color:"#2563EB",fontWeight:700}},prof.school)),
+      n>0&&e("div",{style:{display:"flex",flexWrap:"wrap",gap:"2px 14px",fontSize:11,color:"#6B7280",marginTop:3}},
+        e("span",null,"難度 ",e("b",{style:{color:dc(avgD)}},avgD.toFixed(1)+"/5")),
+        wouldPct!=null&&e("span",null,"再修率 ",e("b",{style:{color:wouldPct>=60?"#14B87C":"#EF4444"}},wouldPct+"%"))
+      ),
+      courses.length>0&&e("div",{style:{display:"flex",flexWrap:"wrap",gap:4,marginTop:6}},courses.map(c=>e("span",{key:c,style:{padding:"2px 8px",borderRadius:999,fontSize:11,background:"#EFF6FF",color:"#2563EB",fontWeight:600}},c)))
+    ),
+    e("span",{style:{color:"#D1D5DB",fontSize:18,alignSelf:"center"}},"›")
+  );
+}
+
+function App() {
+  const [user,setUser] = useState(null);
+  const [profs,setProfs] = useState([]);
+  const [loading,setLoading] = useState(true);
+  const [loadErr,setLoadErr] = useState("");
+  const [query,setQuery] = useState("");
+  const [school,setSchool] = useState("");
+  const [sort,setSort] = useState("reviews");
+  const [view,setView] = useState("list");
+  const [selProf,setSelProf] = useState(null);
+  const [profRevs,setProfRevs] = useState([]);
+  const [loading2,setLoading2] = useState(false);
+  const [showAuth,setShowAuth] = useState(false);
+  const [showAddProf,setShowAddProf] = useState(false);
+  const [showAddRev,setShowAddRev] = useState(false);
+  const [toast,setToast] = useState("");
+
+  const showT = msg => { setToast(msg); setTimeout(()=>setToast(""),3000); };
+  const needAuth = fn => { if(!user){setShowAuth(true);return;} fn(); };
+
+  useEffect(()=>{
+    setUser(auth.getUser());
+    const unsub = auth.onAuthStateChange((event,u)=>setUser(event==="SIGNED_IN"?u:null));
+    return unsub;
+  },[]);
+
+  useEffect(()=>{
+    (async()=>{
+      setLoading(true); setLoadErr("");
+      const {data:ps,error:pe} = await db.select("professors","*",null,"created_at",false);
+      if(pe){setLoadErr(JSON.stringify(pe));setLoading(false);return;}
+      const {data:rs} = await db.select("reviews","professor_id,rating,difficulty,would_take_again,course");
+      const map={};(rs||[]).forEach(r=>{if(!map[r.professor_id])map[r.professor_id]=[];map[r.professor_id].push(r);});
+      setProfs((ps||[]).map(p=>({...p,reviews:map[p.id]||[]})));
+      setLoading(false);
+    })();
+  },[]);
+
+  async function openProf(p) {
+    setSelProf(p);setView("detail");setLoading2(true);window.scrollTo(0,0);
+    const {data} = await db.select("reviews","*",["professor_id=eq."+p.id],"created_at",false);
+    setProfRevs(data||[]);setLoading2(false);
+  }
+
+  function addedProf(p){if(p)setProfs(prev=>[{...p,reviews:[]},...prev]);setShowAddProf(false);showT("✅ 教授已新增！");}
+  function addedRev(r){
+    if(!r)return;
+    setProfRevs(p=>[r,...p]);
+    setProfs(prev=>prev.map(p=>p.id!==selProf.id?p:{...p,reviews:[...p.reviews,r]}));
+    setSelProf(prev=>({...prev,reviews:[...prev.reviews,r]}));
+    setShowAddRev(false);showT("✅ 評價已送出！");
+  }
+
+  const filtered = useMemo(()=>{
+    const q=query.trim().toLowerCase();
+    let list=profs.filter(p=>(!q||p.name.includes(q)||p.dept.toLowerCase().includes(q)||(p.reviews||[]).some(r=>r.course&&r.course.toLowerCase().includes(q)))&&(!school||p.school===school));
+    if(sort==="rating")list=[...list].sort((a,b)=>avg(b.reviews.map(r=>r.rating))-avg(a.reviews.map(r=>r.rating)));
+    else if(sort==="reviews")list=[...list].sort((a,b)=>(b.reviews||[]).length-(a.reviews||[]).length);
+    else list=[...list].sort((a,b)=>a.name.localeCompare(b.name,"zh-TW"));
+    return list;
+  },[profs,query,school,sort]);
+
+  const schools = useMemo(()=>[...new Set(profs.map(p=>p.school))].sort(),[profs]);
+  const total = profs.reduce((a,p)=>a+(p.reviews||[]).length,0);
+
+  return e("div",{style:{minHeight:"100vh",background:"#F0F4F8"}},
+    toast&&e("div",{style:{position:"fixed",top:16,left:"50%",transform:"translateX(-50%)",zIndex:100,padding:"10px 20px",borderRadius:12,color:"#fff",fontWeight:700,fontSize:14,background:"#14B87C",boxShadow:"0 4px 16px rgba(0,0,0,.2)",whiteSpace:"nowrap"}},toast),
+    e("nav",{style:{position:"sticky",top:0,zIndex:40,background:"#1E3A5F",boxShadow:"0 2px 8px rgba(0,0,0,.25)"}},
+      e("div",{style:{maxWidth:860,margin:"0 auto",padding:"0 16px",height:56,display:"flex",alignItems:"center",gap:12}},
+        e("button",{onClick:()=>{setView("list");setQuery("");setSchool("");},style:{fontWeight:900,fontSize:20,color:"#fff",background:"none",border:"none",cursor:"pointer",flexShrink:0}},"評教授"),
+        e("span",{style:{color:"#93C5FD",fontSize:12,flex:1}},profs.length+" 位 · "+total+" 則評價"),
+        e("div",{style:{display:"flex",gap:8,alignItems:"center"}},
+          e("button",{onClick:()=>needAuth(()=>setShowAddProf(true)),style:{background:"rgba(255,255,255,.15)",color:"#fff",border:"1px solid rgba(255,255,255,.3)",borderRadius:8,padding:"6px 12px",fontSize:12,fontWeight:700,cursor:"pointer"}},"＋ 新增教授"),
+          user?e("button",{onClick:()=>auth.signOut(),style:{background:"none",color:"rgba(255,255,255,.7)",border:"none",borderRadius:8,padding:"6px 12px",fontSize:12,fontWeight:700,cursor:"pointer"}},"登出"):e("button",{onClick:()=>setShowAuth(true),style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:8,padding:"6px 12px",fontSize:12,fontWeight:700,cursor:"pointer"}},"登入 / 註冊")
+        )
+      )
+    ),
+    e("div",{style:{maxWidth:860,margin:"0 auto",padding:"24px 16px"}},
+      view==="list"&&e("div",null,
+        e("div",{style:{borderRadius:20,padding:22,marginBottom:18,background:"linear-gradient(135deg,#1E3A5F,#2563EB)",color:"#fff"}},
+          e("h1",{style:{fontSize:22,fontWeight:900,marginBottom:4}},"找到你修過的教授"),
+          e("p",{style:{fontSize:13,color:"#BFDBFE",marginBottom:14}},"由台灣大學生共同建立的教授評價平台"),
+          e("input",{placeholder:"搜尋教授姓名、課程或系所…",value:query,onChange:ev=>setQuery(ev.target.value),style:{width:"100%",borderRadius:12,padding:"12px 16px",fontSize:14,border:"none",outline:"none",background:"rgba(255,255,255,.95)"}})
+        ),
+        e("div",{style:{display:"flex",flexWrap:"wrap",gap:8,marginBottom:14,alignItems:"center"}},
+          e("select",{value:school,onChange:ev=>setSchool(ev.target.value),style:{fontSize:13,border:"1.5px solid #E5E7EB",borderRadius:8,padding:"7px 12px",background:"#fff",outline:"none"}},
+            e("option",{value:""},"所有學校"),
+            schools.map(s=>e("option",{key:s,value:s},s))
+          ),
+          e("select",{value:sort,onChange:ev=>setSort(ev.target.value),style:{fontSize:13,border:"1.5px solid #E5E7EB",borderRadius:8,padding:"7px 12px",background:"#fff",outline:"none"}},
+            e("option",{value:"reviews"},"依評價數"),e("option",{value:"rating"},"依評分"),e("option",{value:"name"},"依姓名")
+          ),
+          e("span",{style:{fontSize:12,color:"#9CA3AF",marginLeft:"auto"}},filtered.length+" 位教授")
+        ),
+        loadErr&&e("div",{style:{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:12,padding:"12px 16px",color:"#DC2626",fontSize:13,marginBottom:12}},"⚠️ "+loadErr),
+        loading?e(Spinner):filtered.length===0?
+          e("div",{style:{textAlign:"center",padding:"52px 0",color:"#9CA3AF"}},e("div",{style:{fontSize:44,marginBottom:10}},"🔍"),e("b",{style:{color:"#4B5563"}},"找不到符合的教授"),e("br"),e("button",{onClick:()=>needAuth(()=>setShowAddProf(true)),style:{background:"#2563EB",color:"#fff",border:"none",borderRadius:12,padding:"10px 20px",fontSize:13,fontWeight:700,cursor:"pointer",marginTop:14}},"新增這位教授")):
+          e("div",{style:{display:"flex",flexDirection:"column",gap:10}},filtered.map(p=>e(ProfCard,{key:p.id,prof:p,onClick:openProf})))
+      ),
+      view==="detail"&&selProf&&e(ProfPage,{prof:selProf,reviews:profRevs,loading2,onBack:()=>setView("list"),onWrite:()=>needAuth(()=>setShowAddRev(true))})
+    ),
+    showAuth&&e(AuthModal,{onClose:()=>setShowAuth(false),onSuccess:()=>setShowAuth(false)}),
+    showAddProf&&e(AddProfModal,{onClose:()=>setShowAddProf(false),onAdd:addedProf}),
+    showAddRev&&selProf&&e(AddReviewModal,{prof:selProf,onClose:()=>setShowAddRev(false),onSubmit:addedRev})
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
